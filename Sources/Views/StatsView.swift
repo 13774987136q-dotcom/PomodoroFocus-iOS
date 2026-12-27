@@ -43,7 +43,7 @@ struct StatsView: View {
 
                         Text(item.label)
                             .font(.caption2.weight(item.isToday ? .bold : .medium))
-                            .foregroundStyle(item.isToday ? .primary : .secondary)
+                            .foregroundStyle(item.isToday ? Color.primary : Color.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel("\(item.label) 完成 \(item.count) 个番茄")

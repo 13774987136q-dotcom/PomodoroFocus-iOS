@@ -87,14 +87,14 @@ struct TasksView: View {
 
                             Text(task.title)
                                 .font(.body)
-                                .strikethrough(task.isCompleted, color: .secondary)
-                                .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                                .strikethrough(task.isCompleted, color: Color.secondary)
+                                .foregroundStyle(task.isCompleted ? Color.secondary : Color.primary)
                                 .lineLimit(2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
                             Text("\(task.completedPomodoros)/\(task.estimatedPomodoros) 🍅")
                                 .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(isSelected ? store.mode.accentColor : .secondary)
+                                .foregroundStyle(isSelected ? store.mode.accentColor : Color.secondary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .background(

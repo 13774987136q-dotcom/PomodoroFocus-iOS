@@ -18,7 +18,7 @@ struct DeskModeView: View {
                     if let task = store.activeTask {
                         Text(task.title)
                             .font(.headline)
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(Color.white.opacity(0.75))
                             .lineLimit(1)
                             .padding(.horizontal, 20)
                     }

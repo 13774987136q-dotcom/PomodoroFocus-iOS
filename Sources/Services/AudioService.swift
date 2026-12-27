@@ -1,15 +1,13 @@
 import AVFoundation
 import Foundation
-import os
 
-final class AudioService {
+final class AudioService: @unchecked Sendable {
     static let shared = AudioService()
 
     private struct RenderState {
         var ambient: AmbientSound = .off
         var volume: Float = 0.45
         var isTimerRunning: Bool = false
-        // Pink / brown / rain filter state
         var b0: Float = 0
         var b1: Float = 0
         var b2: Float = 0
@@ -28,7 +26,8 @@ final class AudioService {
     private let engine = AVAudioEngine()
     private let chimePlayer = AVAudioPlayerNode()
     private var ambientNode: AVAudioSourceNode?
-    private let stateLock = OSAllocatedUnfairLock(initialState: RenderState())
+    private let lock = NSLock()
+    private var renderState = RenderState()
     private let sampleRate: Double = 44100.0
     private var isEngineConfigured = false
 
@@ -54,85 +53,86 @@ final class AudioService {
             return
         }
 
-        let lock = self.stateLock
         let rate = self.sampleRate
 
-        let source = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
+        let source = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
+            guard let self else { return noErr }
             let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
             guard let ptr = abl.first?.mData?.assumingMemoryBound(to: Float.self) else {
                 return noErr
             }
 
-            lock.withLock { st in
-                let kind = st.ambient
-                let vol = st.volume
-                if kind == .off {
-                    for i in 0..<Int(frameCount) {
-                        ptr[i] = 0
-                    }
-                    return
-                }
+            self.lock.lock()
+            defer { self.lock.unlock() }
 
+            let kind = self.renderState.ambient
+            let vol = self.renderState.volume
+            if kind == .off {
                 for i in 0..<Int(frameCount) {
-                    // Fast lock-free xorshift64* PRNG
-                    st.rngState ^= st.rngState >> 12
-                    st.rngState ^= st.rngState << 25
-                    st.rngState ^= st.rngState >> 27
-                    let randU64 = st.rngState &* 0x2545_F491_4F6C_DD1D
-                    let white = (Float(randU64 & 0xFFFF) / 32768.0) - 1.0
-
-                    var sample: Float = 0
-
-                    switch kind {
-                    case .off:
-                        sample = 0
-
-                    case .warm:
-                        st.brown = (st.brown + 0.022 * white) / 1.022
-                        st.lpSlow += 0.04 * (st.brown - st.lpSlow)
-                        sample = st.lpSlow * 2.2
-
-                    case .rain:
-                        st.b0 = 0.99886 * st.b0 + white * 0.0555179
-                        st.b1 = 0.99332 * st.b1 + white * 0.0750759
-                        st.b2 = 0.96900 * st.b2 + white * 0.1538520
-                        st.b3 = 0.86650 * st.b3 + white * 0.3104856
-                        st.b4 = 0.55000 * st.b4 + white * 0.5329522
-                        st.b5 = -0.7616 * st.b5 - white * 0.0168980
-                        let pink = (st.b0 + st.b1 + st.b2 + st.b3 + st.b4 + st.b5 + st.b6 + white * 0.5362) * 0.055
-                        st.b6 = white * 0.115926
-                        // Bandpass-like rain texture
-                        st.lpFast += 0.24 * (pink - st.lpFast)
-                        st.lpSlow += 0.025 * (pink - st.lpSlow)
-                        sample = (st.lpFast - st.lpSlow) * 1.8
-
-                    case .breeze:
-                        st.b0 = 0.99886 * st.b0 + white * 0.0555179
-                        st.b1 = 0.99332 * st.b1 + white * 0.0750759
-                        st.b2 = 0.96900 * st.b2 + white * 0.1538520
-                        let softPink = (st.b0 + st.b1 + st.b2 + white * 0.25) * 0.08
-                        st.lfoPhase += (2.0 * Double.pi * 0.14) / rate
-                        if st.lfoPhase > 2.0 * Double.pi { st.lfoPhase -= 2.0 * Double.pi }
-                        let lfo = Float(0.65 + 0.35 * sin(st.lfoPhase))
-                        st.lpSlow += 0.06 * (softPink - st.lpSlow)
-                        sample = st.lpSlow * lfo * 1.4
-
-                    case .tick:
-                        if st.isTimerRunning {
-                            let pos = st.tickSampleCounter % Int(rate)
-                            st.tickSampleCounter += 1
-                            if pos < 660 {
-                                let t = Float(pos) / Float(rate)
-                                let env = expf(-t * 140.0)
-                                sample = sinf(2.0 * Float.pi * 920.0 * t) * env * 0.55
-                            }
-                        } else {
-                            st.tickSampleCounter = 0
-                        }
-                    }
-
-                    ptr[i] = max(-0.85, min(0.85, sample * vol * 0.45))
+                    ptr[i] = 0
                 }
+                return noErr
+            }
+
+            for i in 0..<Int(frameCount) {
+                self.renderState.rngState ^= self.renderState.rngState >> 12
+                self.renderState.rngState ^= self.renderState.rngState << 25
+                self.renderState.rngState ^= self.renderState.rngState >> 27
+                let randU64 = self.renderState.rngState &* 0x2545_F491_4F6C_DD1D
+                let white = (Float(randU64 & 0xFFFF) / 32768.0) - 1.0
+
+                var sample: Float = 0
+
+                switch kind {
+                case .off:
+                    sample = 0
+
+                case .warm:
+                    self.renderState.brown = (self.renderState.brown + 0.022 * white) / 1.022
+                    self.renderState.lpSlow += 0.04 * (self.renderState.brown - self.renderState.lpSlow)
+                    sample = self.renderState.lpSlow * 2.2
+
+                case .rain:
+                    self.renderState.b0 = 0.99886 * self.renderState.b0 + white * 0.0555179
+                    self.renderState.b1 = 0.99332 * self.renderState.b1 + white * 0.0750759
+                    self.renderState.b2 = 0.96900 * self.renderState.b2 + white * 0.1538520
+                    self.renderState.b3 = 0.86650 * self.renderState.b3 + white * 0.3104856
+                    self.renderState.b4 = 0.55000 * self.renderState.b4 + white * 0.5329522
+                    self.renderState.b5 = -0.7616 * self.renderState.b5 - white * 0.0168980
+                    let pink = (self.renderState.b0 + self.renderState.b1 + self.renderState.b2 + self.renderState.b3 + self.renderState.b4 + self.renderState.b5 + self.renderState.b6 + white * 0.5362) * 0.055
+                    self.renderState.b6 = white * 0.115926
+                    self.renderState.lpFast += 0.24 * (pink - self.renderState.lpFast)
+                    self.renderState.lpSlow += 0.025 * (pink - self.renderState.lpSlow)
+                    sample = (self.renderState.lpFast - self.renderState.lpSlow) * 1.8
+
+                case .breeze:
+                    self.renderState.b0 = 0.99886 * self.renderState.b0 + white * 0.0555179
+                    self.renderState.b1 = 0.99332 * self.renderState.b1 + white * 0.0750759
+                    self.renderState.b2 = 0.96900 * self.renderState.b2 + white * 0.1538520
+                    let softPink = (self.renderState.b0 + self.renderState.b1 + self.renderState.b2 + white * 0.25) * 0.08
+                    self.renderState.lfoPhase += (2.0 * Double.pi * 0.14) / rate
+                    if self.renderState.lfoPhase > 2.0 * Double.pi {
+                        self.renderState.lfoPhase -= 2.0 * Double.pi
+                    }
+                    let lfo = Float(0.65 + 0.35 * sin(self.renderState.lfoPhase))
+                    self.renderState.lpSlow += 0.06 * (softPink - self.renderState.lpSlow)
+                    sample = self.renderState.lpSlow * lfo * 1.4
+
+                case .tick:
+                    if self.renderState.isTimerRunning {
+                        let pos = self.renderState.tickSampleCounter % Int(rate)
+                        self.renderState.tickSampleCounter += 1
+                        if pos < 660 {
+                            let t = Float(pos) / Float(rate)
+                            let env = expf(-t * 140.0)
+                            sample = sinf(2.0 * Float.pi * 920.0 * t) * env * 0.55
+                        }
+                    } else {
+                        self.renderState.tickSampleCounter = 0
+                    }
+                }
+
+                ptr[i] = max(-0.85, min(0.85, sample * vol * 0.45))
             }
             return noErr
         }
@@ -147,31 +147,31 @@ final class AudioService {
             try engine.start()
             isEngineConfigured = true
         } catch {
-            // Audio engine unavailable (e.g. simulator edge case)
+            // Audio engine unavailable
         }
     }
 
     func setAmbient(_ sound: AmbientSound, volume: Double, isTimerRunning: Bool) {
-        stateLock.withLock { st in
-            st.ambient = sound
-            st.volume = Float(volume)
-            st.isTimerRunning = isTimerRunning
-        }
+        lock.lock()
+        renderState.ambient = sound
+        renderState.volume = Float(volume)
+        renderState.isTimerRunning = isTimerRunning
+        lock.unlock()
         if sound != .off {
             configureSessionAndEngineIfNeeded()
         }
     }
 
     func updateVolume(_ volume: Double) {
-        stateLock.withLock { st in
-            st.volume = Float(volume)
-        }
+        lock.lock()
+        renderState.volume = Float(volume)
+        lock.unlock()
     }
 
     func updateTimerRunning(_ running: Bool) {
-        stateLock.withLock { st in
-            st.isTimerRunning = running
-        }
+        lock.lock()
+        renderState.isTimerRunning = running
+        lock.unlock()
     }
 
     func playChime(_ sound: ChimeSound) {
