@@ -1,0 +1,73 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build PomodoroFocus.ipa (iPhone & iPad)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest available Xcode
+        run: |
+          echo "Available Xcode installations:"
+          ls -d /Applications/Xcode*.app || true
+          xcodebuild -version
+
+      - name: Install XcodeGen & Generate Xcode Project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          ls -la
+
+      - name: Build Release App (Unsigned iphoneos)
+        run: |
+          xcodebuild \
+            -project PomodoroFocus.xcodeproj \
+            -scheme PomodoroFocus \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package Unsigned .ipa
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/PomodoroFocus.app"
+          test -d "$APP_PATH"
+          rm -rf build/Payload build/PomodoroFocus-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          # Remove code signature directory if present so sideloading tools re-sign cleanly
+          rm -rf build/Payload/PomodoroFocus.app/_CodeSignature
+          cd build
+          zip -r -9 PomodoroFocus-unsigned.ipa Payload
+          ls -lh PomodoroFocus-unsigned.ipa
+
+      - name: Upload .ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PomodoroFocus-unsigned-ipa
+          path: build/PomodoroFocus-unsigned.ipa
+          retention-days: 30
+
+      - name: Publish GitHub Release on Tag Push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/PomodoroFocus-unsigned.ipa
+          generate_release_notes: true

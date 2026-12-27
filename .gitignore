@@ -1,0 +1,12 @@
+# Xcode & Build Artifacts
+build/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+*.ipa
+*.dSYM.zip
+*.dSYM
+.DS_Store
+xcuserdata/
+*.xcuserstate
+Resources/Info.plist
