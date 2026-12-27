@@ -36,7 +36,8 @@ struct StatsView: View {
 
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(store.mode.accentColor.opacity(item.isToday ? 1.0 : 0.45))
-                                .frame(maxWidth: 26, height: CGFloat(ratio) * 68)
+                                .frame(maxWidth: 26)
+                                .frame(height: CGFloat(ratio) * 68)
                                 .animation(.spring(response: 0.4), value: item.count)
                         }
                         .frame(height: 68)
